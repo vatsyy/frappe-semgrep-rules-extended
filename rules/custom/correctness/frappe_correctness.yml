@@ -138,3 +138,37 @@ rules:
       exclude:
         - "**/test_*.py"
         - "**/tests/**"
+
+  - id: frappe-qb-selectable-field
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Frappe replaces pypika's Selectable.field with a PseudoColumn named
+      "field" (frappe/query_builder/__init__.py), so calling `$T.field(...)` on
+      a query-builder table raises TypeError on a real site. Index the table
+      instead, `$T[name]`, or read the column as an attribute.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe]
+      references:
+        - https://github.com/frappe/frappe/blob/develop/frappe/query_builder/__init__.py
+    pattern-either:
+      - pattern: frappe.qb.DocType(...).field(...)
+      - pattern: frappe.qb.Table(...).field(...)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T = frappe.qb.DocType(...)
+                  ...
+              - pattern-inside: |
+                  $T = frappe.qb.Table(...)
+                  ...
+              - pattern-inside: |
+                  $T = DocType(...)
+                  ...
+              - pattern-inside: |
+                  $T = Table(...)
+                  ...
+          - pattern: $T.field(...)

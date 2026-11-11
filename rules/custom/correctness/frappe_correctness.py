@@ -1,3 +1,9 @@
+from dataclasses import dataclass, field
+
+import frappe
+from frappe.qb import DocType
+
+
 def malformed_placeholders(values):
     # ruleid: frappe-malformed-sql-placeholder-list
     return ", ".join(["%s" * len(values)])
@@ -57,3 +63,54 @@ def submitted_journal_entries(company):
 def submitted_ledger_value(voucher_no):
     # ok: frappe-gl-entry-read-without-is-cancelled
     return frappe.db.get_value("GL Entry", {"voucher_no": voucher_no, "docstatus": 1}, "name")
+
+
+_FIELDS = ("name", "status")
+
+
+def standing_on(journal):
+    match = frappe.qb.DocType("Letter Match")
+    return (
+        frappe.qb.from_(match)
+        # ruleid: frappe-qb-selectable-field
+        .select(*(match.field(name) for name in _FIELDS))
+        .where(match.journal == journal)
+        .run()
+    )
+
+
+def payments(per):
+    ple = frappe.qb.DocType("Payment Ledger Entry")
+    return frappe.qb.from_(ple).select(
+        # ruleid: frappe-qb-selectable-field
+        ple.field(per).as_("voucher"),
+    )
+
+
+def cells(column, names):
+    row = DocType("Letter Change Log Row")
+    # ruleid: frappe-qb-selectable-field
+    return frappe.qb.from_(row).where(row.field(column).isin(list(names)))
+
+
+def inline(column):
+    # ruleid: frappe-qb-selectable-field
+    return frappe.qb.DocType("GL Entry").field(column)
+
+
+def indexed(per):
+    ple = frappe.qb.DocType("Payment Ledger Entry")
+    # ok: frappe-qb-selectable-field
+    return frappe.qb.from_(ple).select(ple[per].as_("voucher"), getattr(ple, per))
+
+
+@dataclass
+class Plan:
+    # ok: frappe-qb-selectable-field
+    rows: list = field(default_factory=list)
+
+
+def form(doc):
+    meta = frappe.get_meta(doc.doctype)
+    # ok: frappe-qb-selectable-field
+    return meta.get_field("status")
