@@ -1,0 +1,67 @@
+rules:
+  # A correction of Frappe's frappe-monkey-patching-not-allowed (rules/upstream/frappe), which
+  # matches only names bound by `from X import Y` and reports the import line. See README.md.
+  - id: frappe-monkey-patching-any-import
+    message: >-
+      This assignment replaces `$PROPERTY` on an imported module, class or function at runtime,
+      for every later caller in the process. Use a hook the framework provides (override_doctype_class,
+      doc_events, override_whitelisted_methods) instead; in a test, use unittest.mock.patch so the
+      original is restored.
+    languages: [python]
+    severity: WARNING
+    metadata:
+      origin: custom
+      category: correctness
+      technology: [frappe]
+      confidence: MEDIUM
+    patterns:
+      # An import binds $M. Semgrep does not unify a module name bound by `import $M` with the
+      # expression `$M`, so the assignment's root is compared by text instead. The assignment may
+      # sit in any later statement, nested in a function or not.
+      - pattern-either:
+          - pattern-inside: |
+              import $M
+              ...
+          - pattern-inside: |
+              import $MODULE as $M
+              ...
+          - pattern-inside: |
+              from $X import $M
+              ...
+          - pattern-inside: |
+              from $X import $Y as $M
+              ...
+      - pattern-either:
+          - pattern: $ROOT.$PROPERTY = $VALUE
+          - pattern: $ROOT.$A.$PROPERTY = $VALUE
+          - pattern: $ROOT.$A.$B.$PROPERTY = $VALUE
+          - pattern: $ROOT.$A.$B.$C.$PROPERTY = $VALUE
+          - pattern: $ROOT.$A.$B.$C.$D.$PROPERTY = $VALUE
+      # Frappe's request-local proxies (frappe/__init__.py) hold per-request state, so writing
+      # their attributes is the framework's idiom; replacing a proxy itself is still reported.
+      # Semgrep resolves `from frappe import conf` to frappe.conf, so these cover that form too.
+      - pattern-not: frappe.local. ... .$ATTR = $VALUE
+      - pattern-not: frappe.flags. ... .$ATTR = $VALUE
+      - pattern-not: frappe.conf. ... .$ATTR = $VALUE
+      - pattern-not: frappe.form_dict. ... .$ATTR = $VALUE
+      - pattern-not: frappe.response. ... .$ATTR = $VALUE
+      - pattern-not: frappe.session. ... .$ATTR = $VALUE
+      - pattern-not: frappe.job. ... .$ATTR = $VALUE
+      # Of the request's Database connection only the data attributes the Database class
+      # declares (frappe/database/database.py) are exempt, so frappe.db.sql = ... is reported.
+      - pattern-not: frappe.db.auto_commit_on_many_writes = $VALUE
+      - pattern-not: frappe.db.MAX_WRITES_PER_TRANSACTION = $VALUE
+      - pattern-not: frappe.db._disable_transaction_control = $VALUE
+      - metavariable-comparison:
+          comparison: str($ROOT) == str($M)
+      # Semgrep resolves a from-imported name to its dotted path, so `cint = ...` after
+      # `from frappe.utils import cint` would match as frappe.utils.cint. The target as written
+      # must itself be an attribute. (metavariable-regex anchors at the start.)
+      - pattern: $TARGET = $VALUE
+      - metavariable-regex:
+          metavariable: $TARGET
+          regex: (?s).*\.
+    # Kept from upstream: tests patch on purpose (README.md gives the measurement).
+    paths:
+      exclude:
+        - "**/test_*.py"

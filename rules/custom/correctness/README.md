@@ -66,3 +66,44 @@ them `erpnext/setup/demo.py:26`. The rule also reports the two full rollbacks
 that the Africa Cement Factory Sales Order endpoints made before they moved to
 savepoints.
 
+## Monkey patching after any import
+
+`frappe-monkey-patching-any-import` (`monkey_patching.yml`, `WARNING`,
+`MEDIUM`) corrects Frappe's `frappe-monkey-patching-not-allowed`, which stays
+unchanged in `rules/upstream/frappe/`. The upstream rule matches an attribute
+assignment only after `from X import Y`, so `import frappe` followed by
+`frappe.log_error = ...` passes; it misses `as` aliases; and it reports the
+import line, so one `# nosemgrep` there silences every later patch through that
+name. This rule binds the root name from `import X`, `import X as Y`,
+`from X import Y` and `from X import Y as Z`, and reports the assignment itself.
+It is a `WARNING` where upstream says `ERROR`, because most patches it finds are
+deliberate and the pattern is not wrong in every case.
+
+Writes to attributes of Frappe's request-local proxies (`frappe.local`,
+`flags`, `conf`, `form_dict`, `response`, `session`, `job`) are state, not
+patches, and are not reported, whether the proxy is reached through `frappe.`
+or imported by name; replacing a proxy itself (`frappe.flags = ...`) is
+reported. Of `frappe.db`, only the data attributes the `Database` class declares
+(`auto_commit_on_many_writes`, `MAX_WRITES_PER_TRANSACTION`,
+`_disable_transaction_control`) are exempt, so `frappe.db.sql = ...` is
+reported. Documents and locals are not imported names, but a local that reuses
+an imported name (a document called `repost` after `import repost`) is taken for
+the import. `setattr`, augmented assignment and tuple targets are outside the
+pattern.
+
+The upstream `**/test_*.py` exclusion is kept. Across the bench apps,
+`test_*.py` files hold 810 attribute writes on names their imports bind, in 163
+files. 747 are the state idioms above. Of the other 63 (21 files), every one
+sits inside a test, a helper or the `before_tests` hook, none at import time,
+58 replace a function, constant, cache or hook for the duration of a test, and
+5 are documents that reuse an imported name. Reporting them would add review
+work without finding a defect.
+
+The two rules overlap on the `from X import Y` shape: the same patch is
+reported by upstream on the import line and by this rule on the assignment. On
+2026-11-30 that was 7 of this rule's 73 findings outside tests, against 13
+upstream findings on 8 assignments; the eighth is `conf.developer_mode = 0`,
+which this rule treats as state. The overlap is accepted because only the
+assignment line can be judged and suppressed one patch at a time, and it ends
+when the correction is accepted upstream. A `# nosemgrep:
+frappe-monkey-patching-not-allowed` does not silence this rule; name both IDs.
