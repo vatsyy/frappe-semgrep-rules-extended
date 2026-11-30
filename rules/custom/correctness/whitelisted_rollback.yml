@@ -1,0 +1,75 @@
+rules:
+  - id: frappe-whitelisted-full-rollback
+    message: >-
+      A whitelisted method rolls back the whole transaction in an except branch and then returns
+      normally. Frappe commits a POST, PUT, PATCH or DELETE request whose method returns, so a
+      rollback is needed, but a full one also discards everything written earlier in the same
+      transaction (a caller's work, or a test's fixtures). Set a savepoint before the writes and
+      roll back to it with frappe.db.rollback(save_point=...).
+    languages: [python]
+    severity: WARNING
+    metadata:
+      origin: custom
+      category: correctness
+      technology: [frappe]
+      confidence: LOW
+    patterns:
+      - pattern-inside: |
+          @frappe.whitelist(...)
+          def $FUNC(...):
+            ...
+      # Only a rollback in an except branch: the focus narrows each match to the branch it lies in.
+      # A try with an else or finally clause needs its own shape.
+      - pattern-either:
+          - pattern-inside: |
+              try:
+                ...
+              except ...:
+                $...HANDLER
+          - pattern-inside: |
+              try:
+                ...
+              except ...:
+                $...HANDLER
+              else:
+                ...
+          - pattern-inside: |
+              try:
+                ...
+              except ...:
+                $...HANDLER
+              finally:
+                ...
+          - pattern-inside: |
+              try:
+                ...
+              except ...:
+                $...HANDLER
+              else:
+                ...
+              finally:
+                ...
+      - focus-metavariable: $...HANDLER
+      - pattern: frappe.db.rollback(...)
+      - pattern-not: frappe.db.rollback(..., save_point=$POINT, ...)
+      # An error that leaves the method reaches Frappe, which rolls the whole request back in any
+      # case (frappe/app.py:156-159); a normal return is committed (sync_database, app.py:445-446).
+      # frappe.throw raises, so it counts as a re-raise. The ellipsis also reaches a raise or throw
+      # nested in an if, so one made only sometimes passes unflagged; the fixture marks that case
+      # todoruleid.
+      - pattern-not-inside: |
+          frappe.db.rollback(...)
+          ...
+          raise
+      - pattern-not-inside: |
+          frappe.db.rollback(...)
+          ...
+          raise $ERROR
+      - pattern-not-inside: |
+          frappe.db.rollback(...)
+          ...
+          raise $ERROR from $CAUSE
+      - pattern-not-inside: |
+          frappe.db.rollback(...)
+          ...
+          frappe.throw(...)

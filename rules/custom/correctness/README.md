@@ -41,3 +41,28 @@ active in the same module. The compatibility test makes that interaction
 visible without claiming complete rule coverage. Remove the expected-failure
 marker only after a qualified engine parses the fixture without Scan Health
 warnings; an unexpected pass deliberately fails the suite and prompts review.
+
+## Full rollback in a whitelisted method
+
+`frappe-whitelisted-full-rollback` (`whitelisted_rollback.yml`, `WARNING`,
+`LOW`) reports a `frappe.db.rollback(...)` without `save_point` in an `except`
+branch of a `@frappe.whitelist` function, when the branch does not go on to
+`raise` or `frappe.throw`. Frappe commits a POST, PUT, PATCH or DELETE request
+whose method returns (`sync_database`, `frappe/app.py:445-446`), so the
+rollback is needed, but a full one also discards whatever the caller or a test
+wrote earlier in the transaction. A savepoint undoes only the method's own
+writes. An error that leaves the method is rolled back by Frappe in any case
+(`frappe/app.py:156-159`), so those branches are skipped.
+
+The ellipsis before `raise` or `frappe.throw` also reaches one nested in an
+`if`, so a branch that raises only sometimes passes unreported (`todoruleid` in
+the fixture). A rollback in a helper the endpoint calls, and endpoints
+registered by other means than the decorator, are outside the pattern.
+
+Measured on 2026-11-30 across the bench apps (africa_cement_factory, erpnext,
+frappe, karam_accounts): five matches, the same five sites an AST walk over the
+same source finds; the three branches that raise or throw were skipped, among
+them `erpnext/setup/demo.py:26`. The rule also reports the two full rollbacks
+that the Africa Cement Factory Sales Order endpoints made before they moved to
+savepoints.
+
