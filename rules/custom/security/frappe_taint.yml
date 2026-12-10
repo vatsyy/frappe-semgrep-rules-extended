@@ -1,0 +1,574 @@
+rules:
+  - id: frappe-taint-whitelisted-set-user
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Caller-controlled input reaches frappe.set_user, allowing remote session
+      impersonation. Gate administrative switching with frappe.only_for or
+      restrict the target user to a fixed server-side allowlist before calling
+      frappe.set_user.
+    metadata:
+      origin: custom
+      category: security
+      confidence: HIGH
+      technology: [frappe]
+      cwe:
+        - "CWE-269: Improper Privilege Management"
+    mode: taint
+    options:
+      # Selecting a value from a fixed server-side mapping is not caller-controlled.
+      taint_assume_safe_indexes: true
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  async def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  async def $FUNC(..., $INPUT, ...):
+                    ...
+          - metavariable-regex:
+              metavariable: $INPUT
+              regex: "^(?!self$|cls$)"
+          - focus-metavariable: $INPUT
+      - pattern: frappe.form_dict
+      - pattern: frappe.local.form_dict
+      - pattern: frappe.request.args
+      - pattern: frappe.request.form
+      - pattern: frappe.request.values
+      - pattern: frappe.request.json
+      - pattern: frappe.request.get_json(...)
+    pattern-sanitizers:
+      # Only a fixed literal tuple with frappe.throw as the sole rejecting statement establishes this guard.
+      - patterns:
+          - pattern: |
+              if $X not in $ALLOWED:
+                frappe.throw(...)
+          - metavariable-regex:
+              metavariable: $ALLOWED
+              regex: >-
+                ^\(\s*(?:"[^"\\]*"|'[^'\\]*')\s*(?:,\s*(?:"[^"\\]*"|'[^'\\]*')\s*)*,?\s*\)$
+          - pattern-not-inside: |
+              try:
+                ...
+              except ...:
+                ...
+          - focus-metavariable: $X
+        by-side-effect: true
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: frappe.set_user($USER)
+              - pattern: frappe.set_user(username=$USER)
+          - pattern-not-inside: |
+              frappe.only_for(...)
+              ...
+          - focus-metavariable: $USER
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+        - "**/conftest.py"
+
+  - id: frappe-taint-whitelisted-sql-injection
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Caller-controlled input flows into the SQL query string passed to
+      frappe.db.sql or frappe.db.multisql. Pass dynamic values as bind
+      parameters in the second argument (or values=), or constrain structural
+      identifiers against a fixed allowlist.
+    metadata:
+      origin: custom
+      category: security
+      confidence: HIGH
+      technology: [frappe]
+      cwe:
+        - "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+    mode: taint
+    options:
+      # Selecting a column or clause from a fixed server-side mapping is not SQL injection.
+      taint_assume_safe_indexes: true
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  async def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  async def $FUNC(..., $INPUT, ...):
+                    ...
+          - metavariable-regex:
+              metavariable: $INPUT
+              regex: "^(?!self$|cls$)"
+          - focus-metavariable: $INPUT
+      - pattern: frappe.form_dict
+      - pattern: frappe.local.form_dict
+      - pattern: frappe.request.args
+      - pattern: frappe.request.form
+      - pattern: frappe.request.values
+      - pattern: frappe.request.json
+      - pattern: frappe.request.get_json(...)
+    pattern-sanitizers:
+      - pattern: cint(...)
+      - pattern: frappe.utils.cint(...)
+      - pattern: flt(...)
+      - pattern: frappe.utils.flt(...)
+      - pattern: int(...)
+      - pattern: float(...)
+      - pattern: frappe.db.escape(...)
+      - patterns:
+          - pattern: |
+              if $X not in $ALLOWED:
+                frappe.throw(...)
+          - metavariable-regex:
+              metavariable: $ALLOWED
+              regex: >-
+                ^\(\s*(?:"[^"\\]*"|'[^'\\]*')\s*(?:,\s*(?:"[^"\\]*"|'[^'\\]*')\s*)*,?\s*\)$
+          - pattern-not-inside: |
+              try:
+                ...
+              except ...:
+                ...
+          - focus-metavariable: $X
+        by-side-effect: true
+    pattern-sinks:
+      - patterns:
+          - pattern: frappe.db.sql($QUERY, ...)
+          - pattern-not: frappe.db.sql(..., query=$OTHER, ...)
+          - focus-metavariable: $QUERY
+      - patterns:
+          - pattern: frappe.db.sql(..., query=$QUERY, ...)
+          - focus-metavariable: $QUERY
+      - patterns:
+          - pattern: frappe.db.multisql($QUERY, ...)
+          - pattern-not: frappe.db.multisql(..., sql_dict=$OTHER, ...)
+          - focus-metavariable: $QUERY
+      - patterns:
+          - pattern: frappe.db.multisql(..., sql_dict=$QUERY, ...)
+          - focus-metavariable: $QUERY
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+        - "**/conftest.py"
+
+  - id: frappe-taint-whitelisted-db-write-bypass
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Whitelisted endpoint performs a permission-bypassing database write or
+      delete with caller-controlled input without a preceding authorisation
+      check. Enforce frappe.only_for, frappe.has_permission(..., throw=True), or
+      doc.check_permission before calling db.set_value, db.set_single_value,
+      db.delete, or doc.db_set.
+    metadata:
+      origin: custom
+      category: security
+      confidence: HIGH
+      technology: [frappe]
+      cwe:
+        - "CWE-862: Missing Authorization"
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  async def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  async def $FUNC(..., $INPUT, ...):
+                    ...
+          - metavariable-regex:
+              metavariable: $INPUT
+              regex: "^(?!self$|cls$)"
+          - focus-metavariable: $INPUT
+      - pattern: frappe.form_dict
+      - pattern: frappe.local.form_dict
+      - pattern: frappe.request.args
+      - pattern: frappe.request.form
+      - pattern: frappe.request.values
+      - pattern: frappe.request.json
+      - pattern: frappe.request.get_json(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  async def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  async def $FUNC(...):
+                    ...
+          - pattern-either:
+              - patterns:
+                  - pattern: frappe.db.set_value($DT, ...)
+                  - pattern-not: frappe.db.set_value(..., dt=$OTHER, ...)
+              - pattern: frappe.db.set_value(..., dt=$DT, ...)
+              - patterns:
+                  - pattern: frappe.db.set_single_value($DT, ...)
+                  - pattern-not: frappe.db.set_single_value(..., doctype=$OTHER, ...)
+              - pattern: frappe.db.set_single_value(..., doctype=$DT, ...)
+              - patterns:
+                  - pattern: frappe.db.delete($DT, ...)
+                  - pattern-not: frappe.db.delete(..., doctype=$OTHER, ...)
+              - pattern: frappe.db.delete(..., doctype=$DT, ...)
+          - pattern-not-inside: |
+              frappe.only_for(...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, ..., throw=True, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, ..., throw=1, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission(..., doctype=$DT, ..., throw=True, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission(..., doctype=$DT, ..., throw=1, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, $PTYPE, $DOC, $USER, True, ...)
+              ...
+          - pattern-not-inside: |
+              if not frappe.has_permission($DT, ...):
+                frappe.throw(...)
+              ...
+          - pattern-not-inside: |
+              if not frappe.has_permission(..., doctype=$DT, ...):
+                frappe.throw(...)
+              ...
+          - pattern-not-inside: |
+              $DOC = <... frappe.get_doc($DT, ...) ...>
+              ...
+              $DOC.check_permission(...)
+              ...
+          - pattern-not-inside: |
+              $DOC = <... frappe.get_cached_doc($DT, ...) ...>
+              ...
+              $DOC.check_permission(...)
+              ...
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  async def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  async def $FUNC(...):
+                    ...
+          - pattern: $DOC.db_set(...)
+          - pattern-not-inside: |
+              frappe.only_for(...)
+              ...
+          - pattern-not-inside: |
+              $DOC.check_permission(...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission(..., throw=True, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission(..., throw=1, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, $PTYPE, $PERM_DOC, $USER, True, ...)
+              ...
+          - pattern-not-inside: |
+              if not frappe.has_permission(...):
+                frappe.throw(...)
+              ...
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+        - "**/conftest.py"
+
+  - id: frappe-taint-whitelisted-template-or-eval
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Caller-controlled input reaches dynamic code evaluation or Jinja template
+      source rendering. Never pass external input to eval, exec,
+      frappe.safe_eval, or the template argument of render_template; use a fixed
+      template path and pass caller values through the context dictionary.
+    metadata:
+      origin: custom
+      category: security
+      confidence: HIGH
+      technology: [frappe]
+      cwe:
+        - "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
+        - "CWE-1336: Improper Neutralization of Special Elements Used in a Template Engine"
+    mode: taint
+    options:
+      # Selecting a fixed template path from a server-side allowlist mapping is safe.
+      taint_assume_safe_indexes: true
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  async def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  def $FUNC(..., $INPUT, ...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  async def $FUNC(..., $INPUT, ...):
+                    ...
+          - metavariable-regex:
+              metavariable: $INPUT
+              regex: "^(?!self$|cls$)"
+          - focus-metavariable: $INPUT
+      - pattern: frappe.form_dict
+      - pattern: frappe.local.form_dict
+      - pattern: frappe.request.args
+      - pattern: frappe.request.form
+      - pattern: frappe.request.values
+      - pattern: frappe.request.json
+      - pattern: frappe.request.get_json(...)
+    pattern-sanitizers:
+      - patterns:
+          - pattern: |
+              if $X not in $ALLOWED:
+                frappe.throw(...)
+          - metavariable-regex:
+              metavariable: $ALLOWED
+              regex: >-
+                ^\(\s*(?:"[^"\\]*"|'[^'\\]*')\s*(?:,\s*(?:"[^"\\]*"|'[^'\\]*')\s*)*,?\s*\)$
+          - pattern-not-inside: |
+              try:
+                ...
+              except ...:
+                ...
+          - focus-metavariable: $X
+        by-side-effect: true
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: eval($X, ...)
+              - pattern: exec($X, ...)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern: frappe.safe_eval($X, ...)
+          - pattern-not: frappe.safe_eval(..., code=$OTHER, ...)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern: frappe.safe_eval(..., code=$X, ...)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: frappe.render_template($T, ...)
+                  - pattern-not: frappe.render_template(..., template=$OTHER, ...)
+              - pattern: frappe.render_template(..., template=$T, ...)
+              - patterns:
+                  - pattern: render_template($T, ...)
+                  - pattern-not: render_template(..., template=$OTHER, ...)
+              - pattern: render_template(..., template=$T, ...)
+          - metavariable-pattern:
+              metavariable: $T
+              patterns:
+                - pattern-not: '"..."'
+          - focus-metavariable: $T
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+        - "**/conftest.py"
+
+  - id: frappe-taint-whitelisted-select-list-to-get-doc
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Whitelisted endpoint loads a full document via frappe.get_doc or
+      frappe.get_cached_doc from a frappe.get_list result without enforcing
+      read permission. frappe.get_list checks only select permission, whereas
+      frappe.get_doc performs no permission check at all, and frappe.only_for
+      checks a role rather than DocType read permission. Enforce
+      frappe.has_permission($DT, "read", throw=True) or
+      doc.check_permission("read").
+    metadata:
+      origin: custom
+      category: security
+      confidence: HIGH
+      technology: [frappe]
+      cwe:
+        - "CWE-862: Missing Authorization"
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  async def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  async def $FUNC(...):
+                    ...
+          - pattern-either:
+              - pattern: frappe.get_list(...)
+              - pattern: frappe.db.get_list(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist(...)
+                  async def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  def $FUNC(...):
+                    ...
+              - pattern-inside: |
+                  @frappe.whitelist
+                  async def $FUNC(...):
+                    ...
+          - pattern-either:
+              - pattern: frappe.get_doc($DT, $NAME, ...)
+              - pattern: frappe.get_cached_doc($DT, $NAME, ...)
+          - pattern-not-inside: |
+              frappe.has_permission($DT, "read", ..., throw=True, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, "read", ..., throw=1, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, "read", $DOC, $USER, True, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, ..., ptype="read", ..., throw=True, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, ..., ptype="read", ..., throw=1, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission(..., doctype=$DT, ..., ptype="read", ..., throw=True, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission(..., doctype=$DT, ..., ptype="read", ..., throw=1, ...)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, throw=True)
+              ...
+          - pattern-not-inside: |
+              frappe.has_permission($DT, throw=1)
+              ...
+          - pattern-not-inside: |
+              if not frappe.has_permission($DT, "read", ...):
+                frappe.throw(...)
+              ...
+          - pattern-not-inside: |
+              if not frappe.has_permission($DT, ..., ptype="read", ...):
+                frappe.throw(...)
+              ...
+          - pattern-not-inside: |
+              if not frappe.has_permission(..., doctype=$DT, ..., ptype="read", ...):
+                frappe.throw(...)
+              ...
+          - pattern-not-inside: |
+              $LOADED = <... frappe.get_doc($DT, $NAME, ...) ...>
+              ...
+              $LOADED.check_permission("read")
+          - pattern-not-inside: |
+              $LOADED = <... frappe.get_doc($DT, $NAME, ...) ...>
+              ...
+              $LOADED.check_permission(permtype="read", ...)
+          - pattern-not-inside: |
+              $LOADED = <... frappe.get_doc($DT, $NAME, ...) ...>
+              ...
+              $LOADED.check_permission()
+          - pattern-not-inside: |
+              $LOADED = <... frappe.get_cached_doc($DT, $NAME, ...) ...>
+              ...
+              $LOADED.check_permission("read")
+          - pattern-not-inside: |
+              $LOADED = <... frappe.get_cached_doc($DT, $NAME, ...) ...>
+              ...
+              $LOADED.check_permission(permtype="read", ...)
+          - pattern-not-inside: |
+              $LOADED = <... frappe.get_cached_doc($DT, $NAME, ...) ...>
+              ...
+              $LOADED.check_permission()
+          - pattern-not-inside: |
+              $LOADED = <... frappe.get_doc($DT, $NAME, ...) ...>
+              ...
+              frappe.has_permission($DT, "read", ..., doc=$LOADED, ..., throw=True, ...)
+          - pattern-not-inside: |
+              $LOADED = <... frappe.get_cached_doc($DT, $NAME, ...) ...>
+              ...
+              frappe.has_permission($DT, "read", ..., doc=$LOADED, ..., throw=True, ...)
+          - focus-metavariable: $NAME
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+        - "**/conftest.py"
