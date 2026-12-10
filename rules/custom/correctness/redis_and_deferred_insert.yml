@@ -1,0 +1,113 @@
+rules:
+  - id: frappe-cache-lpop-buffered-to-list
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Buffering Redis lpop() results into an in-memory list removes items from
+      the queue before they are processed; a mid-loop RedisError or worker
+      crash permanently loses every already-popped item. Stream items lazily
+      with a generator (yield) and commit incrementally instead.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: MEDIUM
+      technology: [frappe]
+    pattern-either:
+      - pattern: |
+          for ... in ...:
+            ...
+            $ITEM = $CACHE.lpop(...)
+            ...
+            $BUF.append($ITEM)
+            ...
+      - pattern: |
+          while ...:
+            ...
+            $ITEM = $CACHE.lpop(...)
+            ...
+            $BUF.append($ITEM)
+            ...
+      - pattern: |
+          while $ITEM := $CACHE.lpop(...):
+            ...
+            $BUF.append($ITEM)
+            ...
+      - pattern: |
+          for ... in ...:
+            ...
+            $BUF.append($CACHE.lpop(...))
+            ...
+      - pattern: |
+          while ...:
+            ...
+            $BUF.append($CACHE.lpop(...))
+            ...
+      - pattern: '[$CACHE.lpop(...) for ... in ...]'
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+
+  - id: frappe-deferred-insert-usage
+    languages: [python]
+    severity: ERROR
+    message: >-
+      frappe.deferred_insert flushes queued rows via doc.insert(), enforcing
+      link validation and permissions and silently dropping rows when a
+      referenced record is deleted or the session is not Administrator. Push to
+      a site-scoped Redis list and flush via doc.db_insert(ignore_if_duplicate=True)
+      instead.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe]
+    pattern-either:
+      - pattern: frappe.deferred_insert(...)
+      - pattern: frappe.deferred_insert.$ATTR
+      - pattern: from frappe.deferred_insert import $NAME
+      - pattern: from frappe import deferred_insert
+      - pattern: import frappe.deferred_insert
+      - pattern: $DOC.deferred_insert(...)
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+
+  - id: frappe-redis-narrow-connection-error
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Catching only redis.exceptions.ConnectionError misses TimeoutError,
+      BusyLoadingError, ReadOnlyError, and other transient Redis failures.
+      Catch redis.exceptions.RedisError instead.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe]
+    pattern-either:
+      - pattern: |
+          try:
+            ...
+          except redis.exceptions.ConnectionError:
+            ...
+      - pattern: |
+          try:
+            ...
+          except redis.exceptions.ConnectionError as $E:
+            ...
+      - pattern: |
+          try:
+            ...
+          except (..., redis.exceptions.ConnectionError, ...):
+            ...
+      - pattern: |
+          try:
+            ...
+          except (..., redis.exceptions.ConnectionError, ...) as $E:
+            ...
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"

@@ -1,0 +1,118 @@
+rules:
+  - id: frappe-log-error-positional-args
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Frappe v14+ changed frappe.log_error(title=None, message=None, ...) from
+      the older (message, title) positional order. Passing two or more
+      positional arguments silently swaps traceback and title. Pass title= and
+      message= as keyword arguments instead.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe]
+    patterns:
+      - pattern: frappe.log_error($A, $B, ...)
+      - metavariable-regex:
+          metavariable: $A
+          regex: '^(?![A-Za-z_][A-Za-z0-9_]*\s*=)'
+      - metavariable-regex:
+          metavariable: $B
+          regex: '^(?![A-Za-z_][A-Za-z0-9_]*\s*=)'
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+
+  - id: frappe-log-error-unwrapped-defer-in-except
+    languages: [python]
+    severity: WARNING
+    message: >-
+      frappe.log_error(..., defer_insert=True) pushes to Redis and raises
+      RedisError when Redis is unavailable or times out. Calling it unwrapped
+      inside an except handler masks the original exception. Wrap it in a
+      nested try/except or contextlib.suppress, or delegate to a guarded helper.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: MEDIUM
+      technology: [frappe]
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              try:
+                ...
+              except ...:
+                $...HANDLER
+          - pattern-inside: |
+              try:
+                ...
+              except ...:
+                $...HANDLER
+              else:
+                ...
+          - pattern-inside: |
+              try:
+                ...
+              except ...:
+                $...HANDLER
+              finally:
+                ...
+          - pattern-inside: |
+              try:
+                ...
+              except ...:
+                $...HANDLER
+              else:
+                ...
+              finally:
+                ...
+      - focus-metavariable: $...HANDLER
+      - pattern: frappe.log_error(..., defer_insert=True, ...)
+      - pattern-not-inside: |
+          with contextlib.suppress(...):
+            ...
+      - pattern-not-inside: |
+          with suppress(...):
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+            frappe.log_error(..., defer_insert=True, ...)
+            ...
+          except ...:
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+            frappe.log_error(..., defer_insert=True, ...)
+            ...
+          except ...:
+            ...
+          else:
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+            frappe.log_error(..., defer_insert=True, ...)
+            ...
+          except ...:
+            ...
+          finally:
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+            frappe.log_error(..., defer_insert=True, ...)
+            ...
+          except ...:
+            ...
+          else:
+            ...
+          finally:
+            ...
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"

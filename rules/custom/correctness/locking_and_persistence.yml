@@ -1,0 +1,158 @@
+rules:
+  - id: frappe-get-singles-for-update
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Locking tabSingles rows with FOR UPDATE serialises unrelated Single
+      DocType writes and triggers lock waits or deadlocks across workers. Use a
+      site-scoped MariaDB advisory lock (GET_LOCK via advisory_lock) instead.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe]
+    pattern-either:
+      - pattern: frappe.db.get_singles_dict(..., for_update=True, ...)
+      - pattern: frappe.db.get_single_value(..., for_update=True, ...)
+      - pattern: frappe.get_single(..., for_update=True, ...)
+      - patterns:
+          - pattern: $DB.sql($QUERY, ...)
+          - metavariable-regex:
+              metavariable: $QUERY
+              regex: '(?is).*\btabSingles\b.*\bFOR\s+UPDATE\b'
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $SINGLES = frappe.qb.Table("tabSingles")
+                  ...
+              - pattern-inside: |
+                  $SINGLES = frappe.qb.DocType("Singles")
+                  ...
+          - pattern: $CHAIN.for_update(...)
+          - metavariable-pattern:
+              metavariable: $CHAIN
+              pattern: <... frappe.qb.from_($SINGLES) ...>
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+
+  - id: frappe-release-lock-unguarded
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Calling SELECT RELEASE_LOCK(...) without suppressing exceptions allows a
+      dropped database connection in a finally block or rollback callback to
+      mask the original error or abort remaining callbacks. Wrap RELEASE_LOCK
+      in contextlib.suppress(Exception) or try/except, or use advisory_lock().
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe]
+    patterns:
+      - pattern: $DB.sql($QUERY, ...)
+      - metavariable-regex:
+          metavariable: $QUERY
+          regex: '(?is).*\bRELEASE_LOCK\s*\('
+      - pattern-not-inside: |
+          with contextlib.suppress(...):
+            ...
+      - pattern-not-inside: |
+          with suppress(...):
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+            $DB.sql($QUERY, ...)
+            ...
+          except ...:
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+            $DB.sql($QUERY, ...)
+            ...
+          except ...:
+            ...
+          else:
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+            $DB.sql($QUERY, ...)
+            ...
+          except ...:
+            ...
+          finally:
+            ...
+      - pattern-not-inside: |
+          try:
+            ...
+            $DB.sql($QUERY, ...)
+            ...
+          except ...:
+            ...
+          else:
+            ...
+          finally:
+            ...
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+
+  - id: frappe-set-user-and-timestamp-outside-save
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Calling set_user_and_timestamp() outside a Document save/insert method
+      bypasses standard validation, lock checks, and controller hooks. Prefer
+      doc.save(), or document and audit a deliberate header-only persistence
+      path explicitly.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe]
+    patterns:
+      - pattern: $DOC.set_user_and_timestamp(...)
+      - pattern-not-inside: |
+          def save(self, ...):
+            ...
+      - pattern-not-inside: |
+          def _save(self, ...):
+            ...
+      - pattern-not-inside: |
+          def insert(self, ...):
+            ...
+      - pattern-not-inside: |
+          def _insert(self, ...):
+            ...
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
+
+  - id: frappe-erpnext-pricing-rule-without-doc-before-save
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Calling apply_pricing_rule_on_transaction(doc) without populating
+      doc._doc_before_save leaves ERPNext pricing-rule diff checks reading None.
+      Populate doc._doc_before_save first, or call reprice_detached_copy(doc).
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe, erpnext]
+    patterns:
+      - pattern: erpnext.accounts.doctype.pricing_rule.utils.apply_pricing_rule_on_transaction($DOC, ...)
+      - pattern-not-inside: |
+          $DOC._doc_before_save = ...
+          ...
+          erpnext.accounts.doctype.pricing_rule.utils.apply_pricing_rule_on_transaction($DOC, ...)
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"
