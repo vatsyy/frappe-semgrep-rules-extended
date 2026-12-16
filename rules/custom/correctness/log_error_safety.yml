@@ -116,3 +116,80 @@ rules:
       exclude:
         - "**/test_*.py"
         - "**/tests/**"
+
+  - id: frappe-log-error-rolled-back-on-throw
+    languages: [python]
+    severity: WARNING
+    message: >-
+      frappe.log_error() inserts Error Log in the current database transaction
+      unless defer_insert=True is passed. Calling frappe.throw() afterward
+      without committing rolls back the request or job transaction and discards
+      the Error Log. Pass defer_insert=True (guarded against Redis errors),
+      commit before throwing, or report via frappe.msgprint() instead.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe]
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $LOG = frappe.log_error(...)
+              ...
+              frappe.throw(...)
+          - pattern: |
+              frappe.log_error(...)
+              ...
+              frappe.throw(...)
+          - pattern: |
+              $LOG = self.log_error(...)
+              ...
+              frappe.throw(...)
+          - pattern: |
+              self.log_error(...)
+              ...
+              frappe.throw(...)
+      - pattern-not: |
+          frappe.log_error(..., defer_insert=True, ...)
+          ...
+          frappe.throw(...)
+      - pattern-not: |
+          $LOG = frappe.log_error(..., defer_insert=True, ...)
+          ...
+          frappe.throw(...)
+      - pattern-not: |
+          self.log_error(..., defer_insert=True, ...)
+          ...
+          frappe.throw(...)
+      - pattern-not: |
+          $LOG = self.log_error(..., defer_insert=True, ...)
+          ...
+          frappe.throw(...)
+      - pattern-not: |
+          frappe.log_error(...)
+          ...
+          frappe.db.commit()
+          ...
+          frappe.throw(...)
+      - pattern-not: |
+          $LOG = frappe.log_error(...)
+          ...
+          frappe.db.commit()
+          ...
+          frappe.throw(...)
+      - pattern-not: |
+          self.log_error(...)
+          ...
+          frappe.db.commit()
+          ...
+          frappe.throw(...)
+      - pattern-not: |
+          $LOG = self.log_error(...)
+          ...
+          frappe.db.commit()
+          ...
+          frappe.throw(...)
+    paths:
+      exclude:
+        - "**/test_*.py"
+        - "**/tests/**"

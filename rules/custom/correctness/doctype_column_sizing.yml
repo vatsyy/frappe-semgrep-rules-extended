@@ -1,0 +1,93 @@
+rules:
+  - id: frappe-doctype-int-byte-field-32bit
+    languages: [json]
+    severity: WARNING
+    message: >-
+      Frappe Int fields default to 32-bit signed INT(11) on MariaDB (max
+      2,147,483,647 bytes, ~2 GiB). Byte-count or file-size field '$NAME'
+      lacks length > 11 (BIGINT) and overflows on files larger than 2 GiB.
+      Set "length": 20 (matching Frappe File.file_size).
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: HIGH
+      technology: [frappe]
+    patterns:
+      - pattern-inside: |
+          {
+            ...,
+            "doctype": "DocType",
+            "fields": [
+              ...
+            ],
+            ...
+          }
+      - pattern-either:
+          - patterns:
+              - pattern: |
+                  {
+                    ...,
+                    "fieldname": "$NAME",
+                    "fieldtype": "Int",
+                    ...
+                  }
+              - pattern-not: |
+                  {
+                    ...,
+                    "length": $LEN,
+                    ...
+                  }
+          - patterns:
+              - pattern: |
+                  {
+                    ...,
+                    "fieldname": "$NAME",
+                    "fieldtype": "Int",
+                    "length": $LEN,
+                    ...
+                  }
+              - metavariable-comparison:
+                  metavariable: $LEN
+                  comparison: $LEN <= 11
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: '(?i)(^|_)(bytes?|byte_count|bytes_uploaded|bytes_sent|bytes_received|file_size|size_bytes|size_in_bytes|total_bytes|offset|checkpoint_offset)$|^size$'
+
+  - id: frappe-doctype-data-path-without-length
+    languages: [json]
+    severity: WARNING
+    message: >-
+      Frappe Data fields default to VARCHAR(140), which truncates or rejects
+      long file or folder paths on save. Set an explicit "length" (for example
+      255 or 512) or use "Small Text" for '$NAME'.
+    metadata:
+      origin: custom
+      category: correctness
+      confidence: MEDIUM
+      technology: [frappe]
+    patterns:
+      - pattern-inside: |
+          {
+            ...,
+            "doctype": "DocType",
+            "fields": [
+              ...
+            ],
+            ...
+          }
+      - pattern: |
+          {
+            ...,
+            "fieldname": "$NAME",
+            "fieldtype": "Data",
+            ...
+          }
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: '(?i)(^|_)(file_path|folder_path|remote_path|remote_folder_path|filename|file_name)$'
+      - pattern-not: |
+          {
+            ...,
+            "length": $LEN,
+            ...
+          }

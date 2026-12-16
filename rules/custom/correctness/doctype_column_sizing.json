@@ -1,0 +1,68 @@
+{
+  "doctype": "DocType",
+  "fields": [
+    // ruleid: frappe-doctype-int-byte-field-32bit
+    {
+      "fieldname": "size",
+      "fieldtype": "Int",
+      "label": "Size (Bytes)"
+    },
+    // ruleid: frappe-doctype-int-byte-field-32bit
+    {
+      "fieldname": "bytes_uploaded",
+      "fieldtype": "Int",
+      "label": "Acknowledged Bytes",
+      "length": 11
+    },
+    // ok: frappe-doctype-int-byte-field-32bit
+    {
+      "fieldname": "bytes_uploaded",
+      "fieldtype": "Int",
+      "label": "Acknowledged Bytes",
+      "length": 20
+    },
+    // ok: frappe-doctype-int-byte-field-32bit
+    {
+      "fieldname": "retry_count",
+      "fieldtype": "Int",
+      "label": "Retry Count"
+    },
+    // ruleid: frappe-doctype-data-path-without-length
+    {
+      "fieldname": "filename",
+      "fieldtype": "Data",
+      "label": "Filename"
+    },
+    // ruleid: frappe-doctype-data-path-without-length
+    {
+      "fieldname": "remote_path",
+      "fieldtype": "Data",
+      "label": "Remote Path"
+    },
+    // ruleid: frappe-doctype-data-path-without-length
+    {
+      "fieldname": "remote_folder_path",
+      "fieldtype": "Data",
+      "label": "OneDrive Directory"
+    },
+    // ok: frappe-doctype-data-path-without-length
+    {
+      "fieldname": "filename",
+      "fieldtype": "Data",
+      "label": "Filename",
+      "length": 255
+    },
+    // ok: frappe-doctype-data-path-without-length
+    {
+      "fieldname": "remote_path",
+      "fieldtype": "Small Text",
+      "label": "Remote Path"
+    },
+    // ok: frappe-doctype-data-path-without-length
+    {
+      "fieldname": "path",
+      "fieldtype": "Data",
+      "label": "Route Path"
+    }
+  ]
+}

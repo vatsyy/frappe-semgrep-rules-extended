@@ -87,3 +87,64 @@ def ok_non_deferred_in_except():
     except Exception:
         # ok: frappe-log-error-unwrapped-defer-in-except
         frappe.log_error(title="Failure")
+
+
+def bad_throw_citing_error_log(run_name):
+    try:
+        do_work()
+    except Exception:
+        # ruleid: frappe-log-error-rolled-back-on-throw
+        error_log = frappe.log_error(
+            title="OneDrive availability refresh failed",
+            message=frappe.get_traceback(with_context=True),
+            reference_doctype="OneDrive Backup Log",
+            reference_name=run_name,
+        )
+        frappe.throw(f"Unable to refresh availability. Error Log reference: {error_log.name}")
+
+
+def bad_bare_log_then_throw():
+    # ruleid: frappe-log-error-rolled-back-on-throw
+    frappe.log_error(title="Sync failed", message="boom")
+    frappe.throw("Sync failed")
+
+
+class BadController:
+    def run(self):
+        # ruleid: frappe-log-error-rolled-back-on-throw
+        self.log_error(title="Job failed", message="boom")
+        frappe.throw("Job failed")
+
+
+def ok_commit_before_throw(run_name):
+    # ok: frappe-log-error-rolled-back-on-throw
+    error_log = frappe.log_error(
+        title="OneDrive availability refresh failed",
+        message=frappe.get_traceback(with_context=True),
+        reference_doctype="OneDrive Backup Log",
+        reference_name=run_name,
+    )
+    frappe.db.commit()
+    frappe.throw(f"Unable to refresh availability. Error Log reference: {error_log.name}")
+
+
+def ok_defer_insert_before_throw():
+    # ok: frappe-log-error-rolled-back-on-throw
+    frappe.log_error(title="Refresh failed", message="boom", defer_insert=True)
+    frappe.throw("Failed")
+
+
+def ok_msgprint_no_throw():
+    # ok: frappe-log-error-rolled-back-on-throw
+    error_log = frappe.log_error(title="OneDrive connection test failed", message="boom")
+    frappe.msgprint(f"Connection failed. Details: Error Log {error_log.name}.")
+
+
+def ok_separate_returned_branch(failed, invalid):
+    if failed:
+        # ok: frappe-log-error-rolled-back-on-throw
+        frappe.log_error(title="Soft failure", message="boom")
+        return None
+    if invalid:
+        frappe.throw("Invalid input")
+    return True
